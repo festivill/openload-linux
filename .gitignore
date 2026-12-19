@@ -1,0 +1,9 @@
+*.dld
+*.DLD
+*.csv
+*.tsv
+*.ol.json
+*.log
+*.bak
+*~
+.env*
