@@ -1,4 +1,4 @@
-# OpenLoad para Linux 0.4
+# OpenLoad para Linux 0.5
 
 Aplicación de escritorio independiente, con licencia MIT. Permite editar una grilla de datos y comandos, previsualizar pasos y enviarlos con xdotool a una ventana X11 elegida manualmente. No abre conexiones de red.
 
@@ -17,6 +17,7 @@ También podés iniciar el archivo directamente con `gjs OpenLoad.js`. El instal
 ## Abrir y revisar una plantilla
 
 - Con **Abrir CSV / archivo** elegí un .dld de texto UTF-8, un proyecto .ol.json, un CSV o un TSV. También podés pegar con Ctrl+V desde Calc.
+- Arrastrá sobre las celdas o usá Shift+clic para marcar un rango y Ctrl+clic para sumar o quitar elementos. También podés usar Shift o Ctrl sobre las letras de columna o números de fila. Supr vacía sin mover los datos. **Borrar selección** vacía celdas o elimina filas o columnas completas y desplaza las restantes. Esc cancela la selección.
 - Editá directamente en cada celda. Hacé clic derecho en un número o letra para copiar, pegar desde el inicio, insertar o eliminar una fila o columna. Pegá con Ctrl+V. Para revertir una eliminación usá **Deshacer bloque**.
 - Para revisar un .dld sin pantalla, sin enviar teclas y sin mostrar los valores de las celdas, usá `gjs OpenLoad.js --inspect "plantilla.dld"`.
 - La importación conserva las filas y los espacios vacíos del bloque de datos principal. Lee la tabla de teclas del grupo activo, la opción AutoTab y los tiempos de celda y pulsación como valores iniciales. Una combinación faltante queda bloqueada en la vista previa y detiene la preparación del rango completo antes del envío. No se toman teclas de otro grupo.

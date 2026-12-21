@@ -1,4 +1,4 @@
-// OpenLoad Linux 0.4 • Planilla de macros de escritorio
+// OpenLoad Linux 0.5 • Planilla de macros de escritorio
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 OpenLoad contributors
 // Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -412,18 +412,20 @@ function testDld() {
     expect(!JSON.stringify(dld).includes('F6'));
     return n;
 }
-function removeAxis(grid,isRow,i) {
-    if(isRow) grid.splice(i,1);
-    else for(const row of grid) row.splice(i,1);
+function removeAxes(grid,isRow,indices) {
+    const keep=(_,i)=>!indices.has(i);
+    return isRow?grid.filter(keep):grid.map(row=>row.filter(keep));
 }
 function testCore() {
     let n=0;
     function eq(x,y) { check(JSON.stringify(x)===JSON.stringify(y),'Prueba '+(n+1)+' falló: '+JSON.stringify(x)); n++; }
     function fails(f) { let failed=false; try { f(); } catch(e) { failed=true; } eq(failed,true); }
-    const sample=parseGrid('a;b;c\n1;2;3\nx');
-    removeAxis(sample,false,1);
+    let sample=parseGrid('a;b;c\n1;2;3\nx');
+    eq(removeAxes(sample,false,new Set([0,2])),[['b'],['2'],[]]);
+    eq(removeAxes(sample,true,new Set([0,2])),[['1','2','3']]);
+    sample=removeAxes(sample,false,new Set([1]));
     eq(sample,[['a','c'],['1','3'],['x']]);
-    removeAxis(sample,true,0);
+    sample=removeAxes(sample,true,new Set([0]));
     eq(sample,[['1','3'],['x']]);
     function parse(v) {return command(v,aliases(''));}
     eq(parseGrid('0001\tTAB\tÑ\r\n0002\t\tÁ\r\n','\t'),[['0001','TAB','Ñ'],['0002','','Á']]);
@@ -590,6 +592,7 @@ function main() {
         '#sheet entry {border-radius:0;min-height:27px;font-size:14px;padding:2px 6px;color:#163a4a;background:#ffffff;border:1px solid transparent;box-shadow:none;}' +
         '#sheet entry.macro {color:#075e59;background:#e1f7f2;font-weight:bold;}' +
         '#sheet entry:focus{border:1px solid #047a89;box-shadow:inset 0 0 0 1px #047a89;background:#ecfaff;}' +
+        '#sheet entry.picked,#sheet button.picked label{background:#b2dcff;color:#102f50;}' +
         '#foot {padding:9px 12px;background:#12374a;color:#ffffff;} #foot label,#banner label{color:white;}' +
         '#run {background:#00685e;color:white;border:1px solid #005b50;text-shadow:none;} #stop {color:#a62621;background:#fff1ec;text-shadow:none;}'));
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -640,7 +643,7 @@ function main() {
     const banner=add(root,box(false,12,'banner'));
     label(banner,'OpenLoad').set_name('brand');
     const title=label(banner,'Planilla nueva',true);
-    label(banner,'LINUX    /    0.4');
+    label(banner,'LINUX    /    0.5');
     const body=add(root,box(true,5),true);
     const bar=add(body,box(false,5)); bar.set_margin_start(12); bar.set_margin_end(12); bar.set_margin_top(5);
     const ribbon=add(body,box(false,7,'ribbon'));
@@ -709,9 +712,11 @@ function main() {
             }
         }
         rendering=false;
+        paint();
         pageName.set_text('Filas '+(r0+1)+'–'+(r0+H)+'    ·    '+col(c0)+'–'+col(c0+W-1));
     }
-    function focus(r,c,force=false) {
+    function focus(r,c,force=false,keep=false) {
+        if(!keep) deselect();
         selR=Math.max(0,Math.min(MAXROW-1,r)); selC=Math.max(0,Math.min(MAXCOL-1,c));
         if(force||selR<r0||selR>=r0+H||selC<c0||selC>=c0+W) {
             r0=Math.min(MAXROW-H,Math.floor(selR/H)*H);
@@ -762,20 +767,79 @@ function main() {
     }
     function insertColumn() {
         check(rows.every(row=>row.length<MAXCOL),'No hay lugar para otra columna.');
-        pushUndo(); for(const row of rows) if (row.length>selC) row.splice(selC,0,'');
+        deselect(); pushUndo(); for(const row of rows) if (row.length>selC) row.splice(selC,0,'');
         changed(); refresh(); show('Columna insertada en '+col(selC)+'.');
+    }
+    let kind='', picked=new Set(), anchor=0, drag=null;
+    function paint() {
+        function mark(w,on) {
+            const style=w.get_style_context();
+            if(on) style.add_class('picked'); else style.remove_class('picked');
+        }
+        heads.forEach((w,c)=>mark(w,kind==='col'&&picked.has(c+c0)));
+        inputs.forEach((line,r)=>{
+            const row=kind==='row'&&picked.has(r+r0);
+            mark(rowLabels[r],row);
+            line.forEach((w,c)=>mark(w,row||(kind==='col'?picked.has(c+c0):
+                kind==='cell'&&picked.has((r+r0)*MAXCOL+c+c0))));
+        });
+    }
+    function deselect() {
+        drag=null;
+        if(kind) { kind=''; picked.clear(); paint(); }
+    }
+    function pick(type,id,mask) {
+        const extend=kind===type&&(mask&Gdk.ModifierType.SHIFT_MASK);
+        const toggle=kind===type&&(mask&Gdk.ModifierType.CONTROL_MASK);
+        if(!toggle) picked.clear();
+        kind=type;
+        if(!extend) anchor=id;
+        if(toggle&&!extend&&picked.has(id)) picked.delete(id);
+        else if(type==='cell') {
+            const a=Math.floor(anchor/MAXCOL), b=Math.floor(id/MAXCOL);
+            for(let r=Math.min(a,b);r<=Math.max(a,b);r++)
+                for(let c=Math.min(anchor%MAXCOL,id%MAXCOL);c<=Math.max(anchor%MAXCOL,id%MAXCOL);c++)
+                    picked.add(r*MAXCOL+c);
+        } else for(let j=Math.min(anchor,id);j<=Math.max(anchor,id);j++) picked.add(j);
+        paint();
+    }
+    function erase(shift) {
+        check(job===null&&picked.size,'Seleccioná celdas, filas o columnas.');
+        const axis=kind==='row'?'filas':kind==='col'?'columnas':'celdas';
+        const move=shift&&kind!=='cell';
+        const detail=picked.size+' '+axis;
+        if(!message(move?'¿Eliminar y desplazar los datos siguientes? Selección de '+detail:
+            '¿Vaciar el contenido sin desplazar datos? Selección de '+detail,true)) return;
+        pushUndo();
+        if(move) rows=removeAxes(rows,kind==='row',picked);
+        else if(kind==='cell') {
+            for(const id of picked) {
+                const r=Math.floor(id/MAXCOL), c=id%MAXCOL;
+                if(at(r,c)) put(r,c,'');
+            }
+        } else rows.forEach((row,r)=>{
+            if(kind==='row') { if(picked.has(r)) rows[r]=[]; }
+            else for(const c of picked) if(c<row.length) row[c]='';
+        });
+        deselect(); changed(); refresh();
+        if(move) { from.set_value(selR+1); to.set_value(selR+1); }
+        show('Selección borrada. Podés usar Deshacer bloque.');
     }
     function headerMenu(widget,isRow,index) {
         const name=isRow?'fila':'columna';
         widget.set_tooltip_text('Clic derecho para editar la '+name);
         widget.connect('button-press-event',(_,event)=>{
-            if(event.get_button()[1]!==3) return false;
+            const type=isRow?'row':'col', button=event.get_button()[1];
+            if(button!==1&&button!==3) return false;
             const i=index(), title=name+' '+(isRow?i+1:col(i));
-            focus(isRow?i:0,isRow?0:i);
+            focus(isRow?i:selR,isRow?selC:i,false,true);
+            if(button===1||kind!==type||!picked.has(i)) pick(type,i,button===1?event.get_state()[1]:0);
+            if(isRow) { from.set_value(i+1); to.set_value(i+1); }
+            if(button===1) return true;
             const menu=new Gtk.Menu();
             menu.attach_to_widget(widget,null);
-            function action(label,fn) {
-                const item=new Gtk.MenuItem({label:label+' '+title});
+            function action(label,fn,suffix=true) {
+                const item=new Gtk.MenuItem({label:label+(suffix?' '+title:'')});
                 item.connect('activate',()=>{runSafe(fn);});
                 menu.append(item);
             }
@@ -785,7 +849,7 @@ function main() {
                 clip.set_text(dump(block,'\t'),-1);
                 show('Se copió la '+title+'.');
             });
-            action('Pegar desde el inicio de la',paste);
+            action('Pegar desde el inicio de la',()=>{ focus(isRow?i:0,isRow?0:i); paste(); });
             action('Insertar antes de la',()=>{
                 if(!isRow) return insertColumn();
                 check(rows.length<MAXROW,'No hay lugar para otra fila.');
@@ -794,15 +858,7 @@ function main() {
                 rows.splice(i,0,[]);
                 changed(); refresh(); selectRow(i);
             });
-            action('Eliminar',()=>{
-                check(isRow?i<rows.length:rows.some(row=>row.length>i),'La '+title+' está fuera de los datos.');
-                if(!message('¿Eliminar la '+title+' completa y desplazar los datos siguientes?',true)) return;
-                pushUndo();
-                removeAxis(rows,isRow,i);
-                changed(); refresh();
-                from.set_value(selR+1); to.set_value(selR+1);
-                show('Se eliminó la '+title+'. Revisá el rango antes de enviar.');
-            });
+            action('Eliminar '+picked.size+(isRow?' fila(s)':' columna(s)'),()=>erase(true),false);
             menu.connect('selection-done',()=>menu.detach());
             menu.show_all(); menu.popup_at_pointer(event);
             return true;
@@ -828,9 +884,31 @@ function main() {
         for(let c=0;c<W;c++) {
             const e=new Gtk.Entry({width_chars:13,max_length:MAXCELL,has_frame:false,hexpand:true});
             row.push(e); sheet.attach(e,c+1,r+1,1,1);
-            e.connect('focus-in-event',()=>{selR=r+r0; selC=c+c0; pos.set_text(cell(selR,selC)); return false;});
+            e.add_events(Gdk.EventMask.BUTTON1_MOTION_MASK);
+            e.connect('button-press-event',(_,ev)=>{
+                if(ev.get_button()[1]!==1) return false;
+                const id=(r+r0)*MAXCOL+c+c0, mask=ev.get_state()[1];
+                selR=r+r0; selC=c+c0; e.grab_focus();
+                pick('cell',id,mask);
+                drag={e,id};
+                return !!(mask&(Gdk.ModifierType.SHIFT_MASK|Gdk.ModifierType.CONTROL_MASK));
+            });
+            e.connect('button-release-event',()=>{drag=null; return false;});
+            e.connect('motion-notify-event',(_,ev)=>{
+                if(!drag||drag.e!==e||!(ev.get_state()[1]&Gdk.ModifierType.BUTTON1_MASK)) return false;
+                const [,x,y]=ev.get_root_coords(), [,wx,wy]=win.get_window().get_origin();
+                const [,sx,sy]=sheet.translate_coordinates(win,0,0);
+                const rr=inputs.findIndex(line=>{const a=line[0].get_allocation(); return y-wy-sy>=a.y&&y-wy-sy<a.y+a.height;});
+                const cc=inputs[0].findIndex(w=>{const a=w.get_allocation(); return x-wx-sx>=a.x&&x-wx-sx<a.x+a.width;});
+                if(rr<0||cc<0) return false;
+                const id=(rr+r0)*MAXCOL+cc+c0;
+                if(id!==drag.id) { drag.id=id; pick('cell',id,Gdk.ModifierType.SHIFT_MASK); }
+                return picked.size>1;
+            });
+            e.connect('focus-in-event',()=>{if(selR!==r+r0||selC!==c+c0) deselect(); selR=r+r0; selC=c+c0; pos.set_text(cell(selR,selC)); return false;});
             e.connect('changed',()=>{
                 if (rendering) return;
+                deselect();
                 const s=e.get_text(); put(r0+r,c0+c,s); color(e,s); changed();
             });
             e.connect('paste-clipboard',()=>{
@@ -839,6 +917,10 @@ function main() {
             });
             e.connect('key-press-event',(w,ev)=>{
                 const k=ev.get_keyval()[1], mask=ev.get_state()[1];
+                if(k===Gdk.KEY_Escape) { deselect(); return true; }
+                if((k===Gdk.KEY_Delete||k===Gdk.KEY_KP_Delete)&&picked.size) {
+                    runSafe(()=>erase(false)); return true;
+                }
                 if ((mask&Gdk.ModifierType.CONTROL_MASK) && (k===Gdk.KEY_v||k===Gdk.KEY_V)) {
                     runSafe(paste); return true;
                 }
@@ -860,6 +942,7 @@ function main() {
     button(pages,'→ Columnas',()=>focus(selR,c0+W));
     button(pages,'Ir a Desde',()=>focus(from.get_value_as_int()-1,selC));
     button(pages,'Usar esta fila',()=>selectRow(selR));
+    button(pages,'Borrar selección',()=>erase(true));
     defs.connect('changed',()=>changed());
     mode.connect('changed',()=>{refresh();changed();});
     for(const s of [lag,keyLag]) s.connect('value-changed',()=>changed());
@@ -955,7 +1038,7 @@ function main() {
         displayText('Vista previa · '+plan.length+' pasos · Sin envío',lines.join('\n'));
     }
     function help() {
-        displayText('OpenLoad Linux 0.4  ·  Guía rápida',[
+        displayText('OpenLoad Linux 0.5  ·  Guía rápida',[
             'PLANTILLAS DE DATALOAD',
             'Abrir lee el bloque principal de datos sin usar la ventana original. Los comandos sin combinación se marcan como bloqueados.',
             'La tabla se interpreta solo en el grupo seleccionado. Los atajos manuales permiten definir comandos faltantes.',
@@ -975,6 +1058,8 @@ function main() {
             '   Este formulario no guarda ni transmite nada. Para repetir, vacialo primero.',
             '',
             'ARMAR UNA CARGA',
+            'Arrastrá sobre celdas o usá Shift+clic para un rango y Ctrl+clic para elementos separados.',
+            'Supr vacía sin mover. Borrar selección elimina filas o columnas completas. Esc cancela la selección.',
             'Clic derecho en un número de fila o letra de columna para copiar, pegar, insertar o eliminar.',
             'Ctrl+V pega bloques de Calc desde la celda activa. Para mover columnas insertá una columna vacía antes de la actual.',
             'Hasta indica la última fila inclusiva. Para copiar TAB a varias filas, elegí su celda inicial, ajustá Hasta y pulsá Rellenar.',
