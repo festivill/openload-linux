@@ -1,4 +1,4 @@
-// OpenLoad Linux 0.3 • Planilla de macros de escritorio
+// OpenLoad Linux 0.4 • Planilla de macros de escritorio
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 OpenLoad contributors
 // Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -398,10 +398,19 @@ function testDld() {
     expect(!JSON.stringify(dld).includes('F6'));
     return n;
 }
+function removeAxis(grid,isRow,i) {
+    if(isRow) grid.splice(i,1);
+    else for(const row of grid) row.splice(i,1);
+}
 function testCore() {
     let n=0;
     function eq(x,y) { check(JSON.stringify(x)===JSON.stringify(y),'Prueba '+(n+1)+' falló: '+JSON.stringify(x)); n++; }
     function fails(f) { let failed=false; try { f(); } catch(e) { failed=true; } eq(failed,true); }
+    const sample=parseGrid('a;b;c\n1;2;3\nx');
+    removeAxis(sample,false,1);
+    eq(sample,[['a','c'],['1','3'],['x']]);
+    removeAxis(sample,true,0);
+    eq(sample,[['1','3'],['x']]);
     function parse(v) {return command(v,aliases(''));}
     eq(parseGrid('0001\tTAB\tÑ\r\n0002\t\tÁ\r\n','\t'),[['0001','TAB','Ñ'],['0002','','Á']]);
     eq(parseGrid('\uFEFF001;"a;b";"x""y"\n'),[['001','a;b','x"y']]);
@@ -598,7 +607,7 @@ function main() {
     const banner=add(root,box(false,12,'banner'));
     label(banner,'OpenLoad').set_name('brand');
     const title=label(banner,'Planilla nueva',true);
-    label(banner,'LINUX    /    0.3');
+    label(banner,'LINUX    /    0.4');
     const body=add(root,box(true,5),true);
     const bar=add(body,box(false,5)); bar.set_margin_start(12); bar.set_margin_end(12); bar.set_margin_top(5);
     const ribbon=add(body,box(false,7,'ribbon'));
@@ -658,7 +667,7 @@ function main() {
     }
     function refresh() {
         rendering=true;
-        for(let c=0;c<W;c++) heads[c].set_text(col(c0+c));
+        for(let c=0;c<W;c++) heads[c].set_label(col(c0+c));
         for(let r=0;r<H;r++) {
             rowLabels[r].set_label(String(r0+r+1));
             for(let c=0;c<W;c++) {
@@ -723,17 +732,63 @@ function main() {
         pushUndo(); for(const row of rows) if (row.length>selC) row.splice(selC,0,'');
         changed(); refresh(); show('Columna insertada en '+col(selC)+'.');
     }
+    function headerMenu(widget,isRow,index) {
+        const name=isRow?'fila':'columna';
+        widget.set_tooltip_text('Clic derecho para editar la '+name);
+        widget.connect('button-press-event',(_,event)=>{
+            if(event.get_button()[1]!==3) return false;
+            const i=index(), title=name+' '+(isRow?i+1:col(i));
+            focus(isRow?i:0,isRow?0:i);
+            const menu=new Gtk.Menu();
+            menu.attach_to_widget(widget,null);
+            function action(label,fn) {
+                const item=new Gtk.MenuItem({label:label+' '+title});
+                item.connect('activate',()=>{runSafe(fn);});
+                menu.append(item);
+            }
+            action('Copiar',()=>{
+                const block=isRow?[rows[i]||[]]:rows.map(row=>[row[i]||'']);
+                check(block.some(row=>row.some(Boolean)),'La '+title+' está vacía.');
+                clip.set_text(dump(block,'\t'),-1);
+                show('Se copió la '+title+'.');
+            });
+            action('Pegar desde el inicio de la',paste);
+            action('Insertar antes de la',()=>{
+                if(!isRow) return insertColumn();
+                check(rows.length<MAXROW,'No hay lugar para otra fila.');
+                pushUndo();
+                while(rows.length<i) rows.push([]);
+                rows.splice(i,0,[]);
+                changed(); refresh(); selectRow(i);
+            });
+            action('Eliminar',()=>{
+                check(isRow?i<rows.length:rows.some(row=>row.length>i),'La '+title+' está fuera de los datos.');
+                if(!message('¿Eliminar la '+title+' completa y desplazar los datos siguientes?',true)) return;
+                pushUndo();
+                removeAxis(rows,isRow,i);
+                changed(); refresh();
+                from.set_value(selR+1); to.set_value(selR+1);
+                show('Se eliminó la '+title+'. Revisá el rango antes de enviar.');
+            });
+            menu.connect('selection-done',()=>menu.detach());
+            menu.show_all(); menu.popup_at_pointer(event);
+            return true;
+        });
+    }
     function selectRow(r) {
         from.set_value(r+1); to.set_value(r+1); focus(r,0);
         show('Fila '+(r+1)+' seleccionada para vista previa o envío.');
     }
     sheet.attach(new Gtk.Label({label:'#',width_chars:5}),0,0,1,1);
     for(let c=0;c<W;c++) {
-        const h=new Gtk.Label({label:col(c)});
+        const h=new Gtk.Button({label:col(c),relief:Gtk.ReliefStyle.NONE});
+        h.connect('clicked',()=>focus(0,c0+c));
+        headerMenu(h,false,()=>c0+c);
         sheet.attach(h,c+1,0,1,1); heads.push(h);
     }
     for(let r=0;r<H;r++) {
         const rowButton=new Gtk.Button({label:String(r+1),relief:Gtk.ReliefStyle.NONE,tooltip_text:'Seleccionar solo esta fila'});
+        headerMenu(rowButton,true,()=>r0+r);
         rowButton.connect('clicked',()=>selectRow(r0+r)); rowLabels.push(rowButton);
         sheet.attach(rowButton,0,r+1,1,1);
         const row=[];
@@ -867,7 +922,7 @@ function main() {
         displayText('Vista previa · '+plan.length+' pasos · Sin envío',lines.join('\n'));
     }
     function help() {
-        displayText('OpenLoad Linux 0.3  ·  Guía rápida',[
+        displayText('OpenLoad Linux 0.4  ·  Guía rápida',[
             'PLANTILLAS DE DATALOAD',
             'Abrir lee el bloque principal de datos sin usar la ventana original. Los comandos sin combinación se marcan como bloqueados.',
             'La tabla se interpreta solo en el grupo seleccionado. Los atajos manuales permiten definir comandos faltantes.',
@@ -887,6 +942,7 @@ function main() {
             '   Este formulario no guarda ni transmite nada. Para repetir, vacialo primero.',
             '',
             'ARMAR UNA CARGA',
+            'Clic derecho en un número de fila o letra de columna para copiar, pegar, insertar o eliminar.',
             'Ctrl+V pega bloques de Calc desde la celda activa. Para mover columnas insertá una columna vacía antes de la actual.',
             'Hasta indica la última fila inclusiva. Para copiar TAB a varias filas, elegí su celda inicial, ajustá Hasta y pulsá Rellenar.',
             'Deshacer bloque restaura la última operación de bloque y descarta cambios manuales posteriores.',
@@ -971,7 +1027,7 @@ function main() {
     }
     button(modes,'Grabar',record);
     button(bar,'Nueva',()=>reset([],'Planilla nueva'));
-    button(bar,'Abrir',()=>open()); button(bar,'Guardar',()=>save(true)); button(bar,'TSV',()=>save(false));
+    button(bar,'Abrir CSV / archivo',()=>open()); button(bar,'Guardar',()=>save(true)); button(bar,'TSV',()=>save(false));
     button(modes,'Copiar filas',copyRows);
     button(bar,'Pegar',paste); button(bar,'+ Columna',insertColumn); button(bar,'Rellenar',fill);
     button(bar,'Deshacer bloque',()=>{if(undoState&&message('¿Volver al estado previo al último bloque, incluidos los cambios manuales posteriores?',true))undo();});
