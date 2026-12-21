@@ -322,6 +322,20 @@ function compile(rows,start,stop,defs,options={}) {
     check(plan.length,'No hay datos en las filas elegidas.');
     return plan;
 }
+function parseWindowTree(id, source) {
+    const ids=new Set([String(id)]);
+    let inChildren=false;
+    for(const line of String(source||'').split('\n')) {
+        if(/^\s+\d+ child(?:ren)?:\s*$/.test(line)) { inChildren=true; continue; }
+        if(!inChildren) continue;
+        const m=line.match(/^\s+0x([0-9a-f]+)\b/i);
+        if(m) ids.add(String(parseInt(m[1],16)));
+    }
+    return ids;
+}
+function belongsToWindow(winId, target) {
+    return !!(target && winId && (winId===target.id || (target.family && target.family.has(winId))));
+}
 function readPointer(source) {
     const pick=k=>{
         const m=source.match(new RegExp('^'+k+'=(\\d+)$','m'));
@@ -331,11 +345,11 @@ function readPointer(source) {
     return {id:pick('WINDOW'),x:Number(pick('X')),y:Number(pick('Y'))};
 }
 function checkPointer(p,target,x,y) {
-    check(target && p.id===target.id && p.x===x && p.y===y,
+    check(target && belongsToWindow(p.id,target) && p.x===x && p.y===y,
         'Se canceló el clic. Las coordenadas no coinciden con la ventana elegida.');
 }
 function checkFocus(target,active,focused) {
-    check(target && active===target.id && focused===target.focus,
+    check(target && active===target.id && (focused===target.focus || belongsToWindow(focused,target)),
         'Cambió la ventana activa o el foco. Envío detenido.');
 }
 function describe(a) {
@@ -468,6 +482,25 @@ function testCore() {
     eq(checkFocus(target,'202','202'),undefined);
     fails(()=>checkFocus(target,'202','99'));fails(()=>checkFocus(target,'99','202'));
     fails(()=>checkFocus(null,'202','202'));
+    const tree=parseWindowTree('81791576',[
+        'xwininfo: Window id: 0x4e00a58 "Host"',
+        '  Root window id: 0x1db (the root window)',
+        '  Parent window id: 0x600cda "Frame"',
+        '     1 child:',
+        '     0x4c00007 "EmbeddedFrame": () 800x600+0+0',
+        '        2 children:',
+        '        0x4c00010 "FocusProxy": () 1x1+0+0',
+        '        0x4c00016 "Panel": () 800x600+0+0'
+    ].join('\n'));
+    eq(tree.has('81791576')&&tree.has('79691783')&&tree.has('79691792')&&tree.has('79691798'),true);
+    eq(tree.has('475')||tree.has('6294746'),false);
+    const emb={id:'81791576',focus:'79691792',family:tree};
+    eq(checkFocus(emb,'81791576','79691792'),undefined);
+    eq(checkFocus({id:'81791576',focus:'81791576',family:tree},'81791576','79691792'),undefined);
+    fails(()=>checkFocus(emb,'999','79691792'));
+    fails(()=>checkFocus(emb,'81791576','999'));
+    eq(checkPointer({id:'79691798',x:2500,y:1400},emb,2500,1400),undefined);
+    fails(()=>checkPointer({id:'999',x:2500,y:1400},emb,2500,1400));
     fails(()=>compile([['x']],1,0,''));
     const tsv=[['01','A;B','Ñandú',''],['','0','a"b','-1']];
     eq(parseGrid(dump(tsv,'\t'),'\t'),tsv);
@@ -1052,6 +1085,7 @@ function main() {
 
     let job=null,target=null,last='',timer=0;
     const xdPath=GLib.find_program_in_path('xdotool');
+    const xwinPath=GLib.find_program_in_path('xwininfo');
     function xd(args,input=null) {
         check(xdPath,'Falta xdotool. En Ubuntu: sudo apt install xdotool');
         const flags=Gio.SubprocessFlags;
@@ -1059,6 +1093,16 @@ function main() {
         const [ok,out,err]=p.communicate_utf8(input,null);
         check(ok && p.get_successful() && !(err||'').trim(),'Falló xdotool ('+args[0]+'). Verificá la ventana y el teclado. '+(err||'').trim().slice(0,140));
         return (out||'').trim();
+    }
+    function windowFamily(id) {
+        if(!xwinPath) return new Set([String(id)]);
+        try {
+            const flags=Gio.SubprocessFlags;
+            const p=Gio.Subprocess.new([xwinPath,'-tree','-id',String(id)],flags.STDOUT_PIPE|flags.STDERR_PIPE);
+            const [ok,out]=p.communicate_utf8(null,null);
+            if(ok && p.get_successful()) return parseWindowTree(id,out);
+        } catch(e) {}
+        return new Set([String(id)]);
     }
     function active() {
         check(GLib.getenv('DISPLAY') && GLib.getenv('XDG_SESSION_TYPE')!=='wayland' &&
@@ -1074,12 +1118,17 @@ function main() {
     }
     function current(id) {
         const focus=focused();
-        check(focus===id,'El foco del teclado no coincide con la ventana activa.');
+        const family=windowFamily(id);
+        check(focus===id || family.has(focus),'El foco del teclado no coincide con la ventana activa.');
         const name=xd(['getwindowname',id]);
         check(name.length>0 && active()===id,'El destino cambió o no tiene título.');
-        return {id,name,focus};
+        return {id,name,focus,family};
     }
     function pointer() {return readPointer(xd(['getmouselocation','--shell']));}
+    function verifyPointer(point,x,y) {
+        if(target && !belongsToWindow(point.id,target)) target.family=windowFamily(target.id);
+        checkPointer(point,target,x,y);
+    }
     function capturePosition() {
         const rr=selR,cc=selC;
         check(target,'Elegí primero una ventana y la celda donde va el clic.');
@@ -1087,7 +1136,7 @@ function main() {
         begin('posición');
         countdown(5,'Activá el destino y ubicá el puntero donde querés hacer clic',()=>{
             verify(); const point=pointer();
-            checkPointer(point,target,point.x,point.y);
+            verifyPointer(point,point.x,point.y);
             end('Posición capturada. No se hizo clic.'); win.present();
             insertBlock([['*ML('+point.x+','+point.y+')']],rr,cc);
         });
@@ -1098,7 +1147,7 @@ function main() {
         xd(['mousemove',String(a.x),String(a.y)]);
         for(let i=0;i<(a.button==='DL'?2:1);i++) {
             verify();
-            checkPointer(pointer(),target,a.x,a.y);
+            verifyPointer(pointer(),a.x,a.y);
             xd(['click',a.button==='MR'?'3':'1']);
         }
     }
@@ -1144,7 +1193,11 @@ function main() {
         });
     }
     function verify() {
-        checkFocus(target,active(),focused());
+        const a=active(), f=focused();
+        if(target && a===target.id && f!==target.focus && !belongsToWindow(f,target)) {
+            target.family=windowFamily(target.id);
+        }
+        checkFocus(target,a,f);
     }
     function send() {
         const plan=build();
